@@ -1,0 +1,21 @@
+# Binaries
+/bin/
+*.exe
+*.test
+
+# Go
+/vendor/
+
+# IDE / local
+.idea/
+.vscode/
+*.swp
+.claude/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store
