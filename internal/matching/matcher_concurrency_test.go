@@ -1,23 +1,13 @@
 package matching_test
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  THE PROOF (DESIGN.md §14, Tier 0 deliverable).
+//  THE PROOF (DESIGN.md §14).
 //
-//  This test is the ADVERSARIAL JUDGE of the code you write in matcher.go.
-//  It fires thousands of concurrent joins and then asserts the invariants that a
-//  naive SELECT-then-UPDATE would violate. If your atomic conditional writes are
-//  correct, this passes. If there is ANY read-modify-write window, it will find it.
+//  Adversarial integration test: thousands of concurrent joins, then asserts
+//  no oversized squads, no double-launches, and no player in two squads.
+//  Skipped unless ENACT_IT=1 (requires Postgres + Redis).
 //
-//  This test IS your interview artifact: "here is a test proving zero oversized
-//  squads and zero double-launches under 10k concurrent joins."
-//
-//  It is an INTEGRATION test — it needs Postgres + Redis up (docker compose up) and
-//  a fresh schema (go run scripts/migrate.go). It is skipped unless ENACT_IT=1, so
-//  `go test ./...` stays green before infra exists.
-//
-//  Run it:
-//     docker compose up -d
-//     go run scripts/migrate.go
+//     docker compose up -d && go run scripts/migrate.go
 //     ENACT_IT=1 go test ./internal/matching -run TestConcurrentJoins -v
 // ─────────────────────────────────────────────────────────────────────────────
 

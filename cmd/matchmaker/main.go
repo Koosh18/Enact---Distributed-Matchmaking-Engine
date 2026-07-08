@@ -1,4 +1,4 @@
-// Command matchmaker runs the Enact matchmaking service (Step 1: HTTP + core).
+// Command matchmaker runs the Enact matchmaking service.
 package main
 
 import (

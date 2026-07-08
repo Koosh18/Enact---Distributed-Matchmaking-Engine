@@ -7,8 +7,7 @@
 > coordination layer — where the hard distributed-systems problems live.
 
 This document describes the system **as built**. It records **decisions and their
-justifications** (Decision → Why → Alternative rejected), because the *why* is the point:
-the project exists to make each choice defensible under interrogation.
+justifications** (Decision → Why → Alternative rejected).
 
 > The single most important idea is §4 (the atomic conditional write). Every other
 > correctness property is a re-application of it. If you internalize one thing, internalize
@@ -59,8 +58,8 @@ It breaks on three axes:
 
 > **Why squad-based BR and not 1v1/ticketing?** It has the richest allocation problem
 > (nested reservation: squads *and* lobbies are both contended scarce resources) and a real
-> scale/backpressure story, while being uncommon enough that an interviewer hasn't heard it
-> 50 times.
+> scale/backpressure story, while exercising nested reservation (squads and lobbies are both
+> contended scarce resources).
 
 ---
 
@@ -422,7 +421,7 @@ call carries a dedup key, so it's idempotent too.)
 | **Prometheus/Grafana/OTel** | *(future)* prove the SLO with numbers; trace a match | — |
 | **K8s + Helm** | *(future)* run N matcher nodes; the ownership story | docker-compose — fine locally, doesn't demonstrate multi-node ownership |
 
-**Liveness note (a real bug found and fixed — good interview material):** the optimistic
+**Liveness note (a real bug found and fixed):** the optimistic
 pick-retry loop originally didn't drop a full target on `ErrFull`, so under heavy contention a
 join could re-pick full squads/lobbies and exhaust its retries. **Correctness never broke**
 (the atomic fill still never oversold) — it was a pure *liveness* failure, only visible under
@@ -432,7 +431,7 @@ explicit progress guarantee or a hot key starves the losers.
 
 ---
 
-## 13. Interview Question → Where It's Answered
+## 13. Common questions → sections
 
 | Question | Section |
 |---|---|

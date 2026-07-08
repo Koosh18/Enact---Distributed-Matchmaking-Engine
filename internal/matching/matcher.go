@@ -1,18 +1,7 @@
 // Package matching is the atomic core of Enact (DESIGN.md §4).
 //
-// ─────────────────────────────────────────────────────────────────────────────
-//  THIS FILE IS YOURS TO WRITE.
-//
-//  I (the reviewer) have scaffolded the types, signatures, constants, the
-//  optimistic-retry loop shape, and the exact CONTRACT each method must satisfy.
-//  The bodies of the two functions that matter — fillSquad and fillLobbyAndMaybeLaunch —
-//  are left as TODO(you). Everything you write here is what an interviewer will grill.
-//
-//  Golden rule (DESIGN.md §4): every capacity check MUST be an ATOMIC conditional
-//  write. Never `read count` then later `write count+1` — that is the 5-member bug.
-//  In Redis, use a Lua script (single-threaded => runs uninterrupted). In Postgres,
-//  put the condition in the WHERE clause of the UPDATE/INSERT itself.
-// ─────────────────────────────────────────────────────────────────────────────
+// Every capacity check is an atomic conditional write: Redis Lua for ephemeral fills,
+// Postgres conditional UPDATE for idempotent launch. Entry points: Join, JoinParty.
 package matching
 
 import (
@@ -172,29 +161,8 @@ func (m *Matcher) FillSquadForTest(ctx context.Context, squadID, playerID string
 	return m.fillSquad(ctx, squadID, playerID)
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  TODO(you) #1 — the heart of the project.
-//
-//  fillSquad atomically adds playerID to squadID IF the squad has < SquadCapacity.
-//
-//  CONTRACT:
-//    - returns (nowFull=true, nil)  if the add succeeded AND that made the squad full.
-//    - returns (nowFull=false, nil) if the add succeeded and there's still room.
-//    - returns (false, ErrFull)     if the squad was already full (caller lost the race).
-//    - MUST be atomic: under N concurrent callers, the squad size can NEVER exceed 4.
-//
-//  HOW (DESIGN.md §4.2): a Redis Lua script. Because Redis is single-threaded, the
-//  whole script runs uninterrupted, so the "check < 4" and the "add" are ONE step —
-//  there is no window for a second caller to sneak in. Suggested keys:
-//     squad:{id}:count   (INT)     squad:{id}:members (SET, guards a player joining twice)
-//
-//  Think about (I WILL ask you these in review):
-//    - What does the script return so you can tell full-after / room-left / already-full apart?
-//    - Idempotency: if the SAME player retries, must their SADD not double-count. How?
-//    - Why can this never produce a 5-member squad, in one sentence?
-// ─────────────────────────────────────────────────────────────────────────────
-// ── IMPLEMENTED (reference) ──
-//
+// fillSquad atomically adds playerID to squadID IF the squad has < SquadCapacity.
+// Implemented via Redis Lua — see fillSquadScript below.
 // The Lua script is THE lesson. Redis runs the whole script atomically (single-threaded:
 // it will not interleave with any other command), so the "check < 4" and the "add" are
 // ONE indivisible step. That is why a 5th member is impossible — a concurrent caller
@@ -256,50 +224,8 @@ func (m *Matcher) fillSquad(ctx context.Context, squadID, playerID string) (nowF
 	}
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  TODO(you) #2 — the lobby fill + idempotent launch.
-//
-//  fillLobbyAndMaybeLaunch atomically adds squadID to lobbyID IF the lobby has
-//  < LobbyCapacity squads; if that made it full, it LAUNCHES the lobby exactly once.
-//
-//  CONTRACT:
-//    - returns (launched=true,  nil) if this call filled the lobby AND launched it.
-//    - returns (launched=false, nil) if the add succeeded with room to spare.
-//    - returns (false, ErrFull)      if the lobby was already full (lost the race).
-//
-//  HOW:
-//    - the "add squad if < 25" part = same pattern as fillSquad (Redis Lua, atomic).
-//    - the LAUNCH part is the idempotent conditional write (DESIGN.md §4.4). It touches
-//      Postgres (durable truth), NOT just Redis. Use:
-//         UPDATE lobbies SET status='launched' WHERE lobby_id=$1 AND status='filling'
-//         RETURNING lobby_id;    -- zero rows => someone already launched => no-op
-//      and INSERT the match row (matches.lobby_id is UNIQUE = a second guard).
-//
-//  Think about (review questions):
-//    - Redis count says "full" but Postgres launch is the AUTHORITATIVE commit (§6.2).
-//      Why is it fine if the Redis count is briefly wrong but the Postgres flip is exact?
-//    - If two goroutines both see the lobby hit 25, why does only ONE actually launch?
-//    - This is a dual-store action. For Step 1 we accept the simple version; note where
-//      the outbox/CDC (§9) will later replace the ad-hoc "write Postgres + notify".
-// ─────────────────────────────────────────────────────────────────────────────
-// ── IMPLEMENTED (reference #2) ──
-//
-// Two phases, two stores — this is the first place the DUAL-STORE reality shows up (§6):
-//
-//   Phase A (Redis, atomic): add squadID to the lobby IFF squad-count < cap. Same weapon
-//   as fillSquad. Returns whether this add FILLED the lobby. Idempotent on squadID (a
-//   squad already in this lobby is a no-op, so a retry can't double-count).
-//
-//   Phase B (Postgres, authoritative + idempotent): only if Phase A said "now full", we
-//   LAUNCH. The launch is `UPDATE lobbies SET status='launched' WHERE status='filling'
-//   RETURNING` — the AUTHORITATIVE commit. Redis merely GATED us here (§6.2): even if the
-//   Redis count were briefly wrong and two goroutines both thought "full", only the FIRST
-//   UPDATE matches a row and launches; the rest match zero rows and no-op. So a stale gate
-//   costs at most a wasted attempt, never a double launch.
-//
-// NOTE (Step 1 simplification, flagged for §9): here we write Postgres directly and read the
-// roster from Redis. In Step 4 the launch becomes a single Postgres txn (state + outbox row)
-// and the match event flows via CDC->Kafka; the ad-hoc "write + read Redis" is replaced then.
+// fillLobbyAndMaybeLaunch atomically adds squadID to lobbyID and launches if full.
+// Phase A: Redis Lua. Phase B: idempotent Postgres launch with outbox (§4.4, §9).
 var addSquadToLobbyScript = redis.NewScript(`
 local count_key  = KEYS[1]
 local squads_key = KEYS[2]
@@ -504,13 +430,8 @@ func (m *Matcher) dropOpenSquad(ctx context.Context, region, bucket, squadID str
 
 // pickOpenLobby returns the id of a lobby believed to have room, creating one if none.
 //
-// Creating a lobby EAGERLY writes the durable Postgres row (status='filling') so that the
-// idempotent launch (§4.4) has a row to flip later. Ordering decision (defend in review):
-// we create the Postgres row FIRST, then register in the Redis open-set. If the process
-// dies between the two, we have a durable 'filling' lobby that no one references yet — a
-// harmless orphan a reconciliation sweep can GC (a "loud", detectable state, §6.1), never a
-// launched match with no record. (The reverse order could register an open lobby whose row
-// doesn't exist → a squad joins → launch UPDATE finds no row → silent loss. So: PG first.)
+// Creating a lobby eagerly writes the durable Postgres row (status='filling') so the
+// idempotent launch (§4.4) has a row to flip later. Postgres row first, then Redis open-set.
 func (m *Matcher) pickOpenLobby(ctx context.Context, region, bucket string, forceCreate bool) (string, error) {
 	if !forceCreate {
 		lid, err := m.st.Redis.SRandMember(ctx, keyOpenLobbies(region, bucket)).Result()

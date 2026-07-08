@@ -1,19 +1,7 @@
 package matching
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  PARTY PATH (DESIGN.md §2). A pre-made party of <=4 friends queues TOGETHER.
-//
-//  Semantics (from the author's spec):
-//    - all party members ALWAYS end up in the SAME squad (the "friends play together"
-//      promise — this is the whole reason a party is a durable Postgres record, not an
-//      ephemeral Redis squad).
-//    - LOCKED party  => its own CLOSED squad of exactly N. Plays short (no random fill).
-//                       A short squad in an under-full lobby is fine (§3.3).
-//    - UNLOCKED party => seeds a squad of N that ad-hoc players may TOP UP to 4.
-//
-//  I scaffolded: the parties row write, the JoinParty pipeline, the lobby retry wiring
-//  (reused from Join). YOU write the atomic seed: seedSquadWithParty.
-// ─────────────────────────────────────────────────────────────────────────────
+// Party path (DESIGN.md §2): pre-made parties queue together as one atomic squad.
+// Locked parties are closed squads; unlocked parties stay open for ad-hoc top-up.
 
 import (
 	"context"
@@ -108,37 +96,8 @@ func (m *Matcher) persistParty(ctx context.Context, p Party) error {
 	return nil
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  TODO(you) #3 — the atomic party seed. Same weapon as fillSquad (§4), bigger condition.
-//
-//  seedSquadWithParty creates a NEW squad and atomically adds ALL of p.Members to it.
-//  (A fresh squad starts empty, so "add N iff count+N<=4" trivially holds for N<=4 on a
-//   new squad — BUT you must still do it atomically and register the squad correctly,
-//   and you must make it idempotent if the same party is retried.)
-//
-//  CONTRACT:
-//    - returns (squadID, full=true,  nil)  if the seeded squad now has exactly 4 (i.e. N==4).
-//    - returns (squadID, full=false, nil)  if N<4 (room remains).
-//    - the N members MUST all be in the SAME squad, never split, never overflow 4.
-//
-//  DECISIONS you must make (I'll ask in review):
-//    - New squad per party, or try to pack into an existing open squad? (Spec says "same
-//      squad"; simplest correct choice is a FRESH squad — defend why packing is a Step-2
-//      optimization, not a Step-1 requirement.)
-//    - LOCKED party: do NOT register the squad in open_squads (it's closed, no top-up).
-//      UNLOCKED party with N<4: DO register it (ad-hoc players top it up). Encode that.
-//    - Idempotency: if JoinParty is retried (client double-submit), the same members must
-//      not be seeded twice into two squads. How do you guard that? (Hint: a per-party marker
-//      key, SET NX; or key the squad id off the party id. Your call — be ready to justify.)
-//    - Why is a single "add all N" atomic step REQUIRED rather than N calls to fillSquad?
-//      (You wrote the reason above — restate it crisply in review.)
-//
-//  HOW: a Redis Lua script that, in one uninterrupted execution, sets the count to N and
-//  SADDs all members (for a fresh squad), optionally registering the squad in the open-set
-//  when unlocked & N<4. Return whatever you need to distinguish full vs room.
-// ─────────────────────────────────────────────────────────────────────────────
-// ── IMPLEMENTED (reference #3) — the atomic party seed. ──
-//
+// seedSquadWithParty atomically adds all party members to a fresh squad (party-{id}).
+// One atomic op — parties never split or overflow. See seedPartyScript below.
 // WHY ONE ATOMIC "ADD ALL N", NOT N CALLS TO fillSquad:
 //   N separate atomic INCRs are individually safe but NOT jointly atomic. Between member #2
 //   and #3, an ad-hoc joiner could slip in (overflow past 4), or member #3's INCR could lose
