@@ -28,6 +28,7 @@ import (
 	"log"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 )
@@ -49,6 +50,16 @@ func New(nodeID string, brokers []string, topic string) (*Owner, error) {
 		ID:      "matcher-nodes",
 		Brokers: brokers,
 		Topics:  []string{topic},
+		// RoundRobin spreads ALL of a topic's partitions across members (Range can leave a
+		// member with none when partitions >> members unevenly). We want an even split.
+		GroupBalancers: []kafka.GroupBalancer{kafka.RoundRobinGroupBalancer{}},
+		// Re-trigger a rebalance if the topic's partition count changes after we join, so we
+		// don't get stuck having only seen a subset of partitions at join time.
+		WatchPartitionChanges: true,
+		// A modestly short session timeout so a killed node is detected reasonably fast for the
+		// demo, but well above kafka-go's coordinator round-trip (10s is the safe floor).
+		SessionTimeout:    10 * time.Second,
+		HeartbeatInterval: 3 * time.Second,
 	})
 	if err != nil {
 		return nil, err

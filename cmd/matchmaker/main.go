@@ -34,6 +34,13 @@ func main() {
 	m := matching.New(st)
 	brokers := kafkaBrokers()
 
+	// Create Kafka topics with the CORRECT partition counts (12) BEFORE anything can
+	// auto-create them at the broker default of 1 — otherwise partitioned ownership (§11)
+	// silently collapses to a single partition. Idempotent; logs and continues if Kafka is down.
+	if err := relay.EnsureTopics(ctx, brokers); err != nil {
+		log.Printf("ensure topics: %v (continuing; ownership needs 12 partitions)", err)
+	}
+
 	// Partitioned ownership (§11): join the "matcher-nodes" consumer group; Kafka assigns this
 	// node a subset of the 12 partitions. The deadline loop only processes lobbies this node
 	// owns; on a node crash, Kafka rebalances and a survivor inherits the partitions and their

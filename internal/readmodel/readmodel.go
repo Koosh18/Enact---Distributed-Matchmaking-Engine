@@ -16,6 +16,7 @@ package readmodel
 import (
 	"context"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -211,15 +212,25 @@ func (b *Builder) auditDoubleBooks(ctx context.Context) int {
 	violations := 0
 	iter := b.st.Redis.Scan(ctx, 0, "squad:*:members", 500).Iterator()
 	for iter.Next(ctx) {
-		n, err := b.st.Redis.SCard(ctx, iter.Val()).Result()
+		key := iter.Val()
+		// Bot backfill uses one synthetic squad per lobby (bots-{lobbyID}) with N bot-* ids.
+		// That is labeled degradation, not a 5th human in a squad — exclude from this audit.
+		if isBotSquadMembersKey(key) {
+			continue
+		}
+		n, err := b.st.Redis.SCard(ctx, key).Result()
 		if err != nil {
 			continue
 		}
-		if n > 4 {
+		if n > matching.SquadCapacity {
 			violations++
 		}
 	}
 	return violations
+}
+
+func isBotSquadMembersKey(membersKey string) bool {
+	return strings.HasPrefix(membersKey, "squad:bots-")
 }
 
 func splitRegionBucket(rb string) (region, bucket string) {
