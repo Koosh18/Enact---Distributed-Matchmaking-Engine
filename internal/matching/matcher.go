@@ -337,6 +337,8 @@ func (m *Matcher) launchLobby(ctx context.Context, lobbyID string) (launched boo
 	}
 	// After the durable commit: retire the lobby from the open-set (Redis hint; safe to fail).
 	m.dropOpenLobby(ctx, region, bucket, lobbyID)
+	// Snapshot how to re-queue these players when the match completes (players cycle forever).
+	m.snapshotReQueuePlan(ctx, matchID, lobbyID, region, bucket)
 	return true, nil
 }
 

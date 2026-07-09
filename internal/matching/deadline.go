@@ -44,18 +44,24 @@ type decayTier struct {
 var decaySchedule = buildDecaySchedule()
 
 func buildDecaySchedule() []decayTier {
+	return []decayTier{
+		{AtAge: scaleDuration(2 * time.Minute), Floor: 75, UseBots: false},
+		{AtAge: scaleDuration(4 * time.Minute), Floor: 60, UseBots: false},
+		{AtAge: scaleDuration(5 * time.Minute), Floor: 50, UseBots: true}, // hard cap: bot-fill to 50, launch
+	}
+}
+
+// scaleDuration multiplies a wall-clock duration by ENACT_DECAY_SCALE (default 1.0 = prod).
+// Used for both the lobby decay tiers and the match duration, so a demo can dial the whole
+// system's timescale down with one knob (e.g. 0.05 → 6s/12s/15s tiers, 30s match).
+func scaleDuration(d time.Duration) time.Duration {
 	scale := 1.0
 	if v := os.Getenv("ENACT_DECAY_SCALE"); v != "" {
 		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
 			scale = f
 		}
 	}
-	scaled := func(d time.Duration) time.Duration { return time.Duration(float64(d) * scale) }
-	return []decayTier{
-		{AtAge: scaled(2 * time.Minute), Floor: 75, UseBots: false},
-		{AtAge: scaled(4 * time.Minute), Floor: 60, UseBots: false},
-		{AtAge: scaled(5 * time.Minute), Floor: 50, UseBots: true}, // hard cap: bot-fill to 50, launch
-	}
+	return time.Duration(float64(d) * scale)
 }
 
 const keyLobbyDeadlines = "lobby_deadlines"

@@ -63,6 +63,10 @@ func main() {
 	// Reaper loop: declares players dead when their heartbeat lapses and cleans them up (§7).
 	go m.RunReaperLoop(ctx)
 
+	// Completion loop: ~10 min after a match launches, re-queue its players (and re-form
+	// parties as they were) so the population cycles continuously.
+	go m.RunCompletionLoop(ctx)
+
 	// Read model: background poller that caches the dashboard snapshot (§8.4), so dashboard
 	// reads never touch the write hot path. Step 4 swaps the feeder for a Kafka consumer.
 	rm := readmodel.New(st)

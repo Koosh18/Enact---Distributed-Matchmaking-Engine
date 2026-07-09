@@ -206,6 +206,17 @@ as a second, DB-level guard. Fire the launch a hundred times → it launches onc
 A lobby below its floor at a deadline **advances a tier and re-arms** (it does not unwind).
 There is no migration path — a placed player stays in their lobby (§3.3).
 
+**Match completion → re-queue (the population cycles).** A launched match runs for
+`matchDuration` (10 min, scaled by `ENACT_DECAY_SCALE`), then its players go **back into
+matchmaking** so the population is self-sustaining. At launch we snapshot a *re-queue plan*
+(each squad's real members + region/bucket + party id/lock) to Redis and schedule the match in
+a `match_completions` ZSET. A completion loop (same atomic-claim pattern as the deadline loop)
+flips the match `active → completed` (idempotent) and re-queues each entity **exactly as it
+originally queued**: a party via `JoinParty` (same members + lock), solo players via `Join`;
+**bots are not re-queued** (§3.4). Reuses the existing atomic/idempotent join path, so re-queue
+is not a special case. If the Redis plan is lost on a crash, players simply don't auto-re-queue
+— no correctness impact.
+
 ---
 
 ## 6. The Dual-Write Problem & the Transactional Outbox (§9 backbone)
@@ -464,6 +475,9 @@ Every one of these has a **live, demonstrable answer in the running system**.
   in two squads; party top-up/idempotency/locked tests.
 - **Decaying-floor timer** (`deadline.go`): Redis ZSET deadlines, 1s poll with atomic claim,
   tiers 75→60→bots, labeled bot-backfill. Verified live via `ENACT_DECAY_SCALE`.
+- **Match completion → re-queue** (`completion.go`): a `match_completions` ZSET + poll loop;
+  on completion, players re-queue (parties re-formed with original members + lock, bots dropped)
+  so the population cycles. Tested: `TestCompletion_ReQueuesPlayers`, `..._ReformsLockedParty`.
 - **Heartbeats + reaper** (`heartbeat.go`): lease-based liveness, atomic idempotent squad-remove.
 - **Event backbone** (`relay/`, `consumer/`): transactional outbox → Go relay → Kafka;
   independent allocator + event-log consumers; replay verified.
