@@ -10,7 +10,7 @@ The live dashboard's star metric is **`double-books: 0`**. Under 5k concurrent j
 
 Watch Enact process thousands of concurrent player joins, form balanced squads and lobbies, recover from failures, and maintain **`double-books: 0`** throughout the simulation.
 
-> **Demo Video:** *https://drive.google.com/file/d/11CQQLgPPA9vVYDgyE5vFGD8aJ4cip_dL/view?usp=sharing
+👉 **[Watch the Demo Video](https://drive.google.com/file/d/11CQQLgPPA9vVYDgyE5vFGD8aJ4cip_dL/view?usp=sharing)**
 ---
 
 ## At a glance
